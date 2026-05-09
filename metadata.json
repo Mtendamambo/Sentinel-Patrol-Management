@@ -1,0 +1,9 @@
+{
+  "name": "Sentinel Patrol Management",
+  "description": "A smart guard patrol system with QR code checkpoints, GPS verification, and AI-powered compliance monitoring.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": []
+}
