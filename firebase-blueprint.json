@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Represents a system user (Guard or Supervisor)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["guard", "supervisor"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "role"]
+    },
+    "Premise": {
+      "title": "Premise",
+      "description": "A client site to be guarded",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "address": { "type": "string" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "address"]
+    },
+    "Checkpoint": {
+      "title": "Checkpoint",
+      "description": "A specific scan point at a premise",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "premiseId": { "type": "string" },
+        "name": { "type": "string" },
+        "qrCode": { "type": "string" },
+        "nfcTagId": { "type": "string" },
+        "location": {
+          "type": "object",
+          "properties": {
+            "lat": { "type": "number" },
+            "lng": { "type": "number" }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "premiseId", "name", "qrCode"]
+    },
+    "PatrolSession": {
+      "title": "Patrol Session",
+      "description": "A single patrol event by a guard",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "guardId": { "type": "string" },
+        "premiseId": { "type": "string" },
+        "startTime": { "type": "string", "format": "date-time" },
+        "endTime": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["active", "completed", "alarm"] },
+        "scannedCheckpoints": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "guardId", "premiseId", "startTime", "status"]
+    },
+    "ScanEvent": {
+      "title": "Scan Event",
+      "description": "A logging of a checkpoint scan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "checkpointId": { "type": "string" },
+        "guardId": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "scanType": { "type": "string", "enum": ["qr", "nfc"] },
+        "location": {
+          "type": "object",
+          "properties": {
+            "lat": { "type": "number" },
+            "lng": { "type": "number" }
+          }
+        },
+        "isGpsVerified": { "type": "boolean" }
+      },
+      "required": ["id", "sessionId", "checkpointId", "guardId", "timestamp", "scanType"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/premises/{premiseId}": {
+      "schema": "Premise",
+      "description": "Premises data"
+    },
+    "/premises/{premiseId}/checkpoints/{checkpointId}": {
+      "schema": "Checkpoint",
+      "description": "Checkpoints for a specific premise"
+    },
+    "/patrols/{patrolId}": {
+      "schema": "PatrolSession",
+      "description": "Patrol sessions"
+    },
+    "/patrols/{patrolId}/scans/{scanId}": {
+      "schema": "ScanEvent",
+      "description": "Scan events within a session"
+    }
+  }
+}

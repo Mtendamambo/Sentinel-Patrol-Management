@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSupervisor() {
+      return isSignedIn() && getUserData().role == 'supervisor';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // 1. User Rules
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.keys().hasAll(['id', 'name', 'email', 'role', 'createdAt']) &&
+               data.keys().size() == 5 &&
+               data.id == request.auth.uid &&
+               data.role in ['guard', 'supervisor'] &&
+               data.name is string && data.name.size() <= 100;
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidUser(incoming());
+      allow update: if isSignedIn() && (isSupervisor() || isOwner(userId)) && isValidUser(incoming()) &&
+                    incoming().role == existing().role; // Cannot change own role
+    }
+
+    // 2. Premise Rules
+    match /premises/{premiseId} {
+      function isValidPremise(data) {
+        return data.keys().hasAll(['id', 'name', 'address', 'description', 'createdAt']) &&
+               data.keys().size() == 5 &&
+               data.name is string && data.name.size() <= 200 &&
+               data.address is string && data.address.size() <= 500;
+      }
+
+      allow read: if isSignedIn();
+      allow write: if isSupervisor() && isValidPremise(incoming());
+      
+      // 3. Checkpoint Rules (Sub-collection)
+      match /checkpoints/{checkpointId} {
+        function isValidCheckpoint(data) {
+          return data.keys().hasAll(['id', 'premiseId', 'name', 'qrCode', 'createdAt']) &&
+                 data.premiseId == premiseId &&
+                 data.name is string && data.name.size() <= 100;
+        }
+        allow read: if isSignedIn();
+        allow write: if isSupervisor() && isValidCheckpoint(incoming());
+      }
+    }
+
+    // 4. Patrol Session Rules
+    match /patrols/{patrolId} {
+      function isValidPatrolUpdate(data) {
+        return data.guardId == existing().guardId &&
+               data.premiseId == existing().premiseId;
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && incoming().guardId == request.auth.uid;
+      allow update: if (isSupervisor() || (isSignedIn() && existing().guardId == request.auth.uid)) && isValidPatrolUpdate(incoming());
+
+      // 5. Scan Event Rules
+      match /scans/{scanId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && 
+                       get(/databases/$(database)/documents/patrols/$(patrolId)).data.guardId == request.auth.uid &&
+                       incoming().sessionId == patrolId;
+      }
+    }
+  }
+}
