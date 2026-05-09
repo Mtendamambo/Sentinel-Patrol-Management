@@ -242,26 +242,35 @@ export default function GuardPatrol() {
                   </div>
                </div>
 
-               <div className="grid grid-cols-2 gap-4 relative z-10">
-                  <button 
-                    onClick={startScanner}
-                    className="bg-white text-slate-900 py-4 rounded-2xl font-bold flex flex-col items-center justify-center gap-2 shadow-lg"
-                  >
-                    <div className="bg-blue-600 p-2 rounded-lg">
-                      <Camera size={20} className="text-white" />
-                    </div>
-                    <span className="text-xs uppercase tracking-wider">Scan QR</span>
-                  </button>
-                  <button 
-                    onClick={stopPatrol}
-                    className="bg-red-600/10 border border-red-500/30 text-red-500 py-4 rounded-2xl font-bold flex flex-col items-center justify-center gap-2"
-                  >
-                    <div className="bg-red-600 p-2 rounded-lg">
-                      <Square size={20} className="text-white fill-current" />
-                    </div>
-                    <span className="text-xs uppercase tracking-wider">End Patrol</span>
-                  </button>
-               </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 relative z-10">
+                    <button 
+                      onClick={startScanner}
+                      className="bg-white text-slate-900 py-4 rounded-2xl font-bold flex flex-col items-center justify-center gap-2 shadow-lg"
+                    >
+                      <div className="bg-blue-600 p-2 rounded-lg">
+                        <Camera size={20} className="text-white" />
+                      </div>
+                      <span className="text-xs uppercase tracking-wider">Scan QR</span>
+                    </button>
+                    <button 
+                      onClick={() => alert("NFC scanning requires hardware support. Simulating NFC scan...") || handleScanSuccess(JSON.stringify({ type: 'checkpoint', pId: premiseId, cId: checkpoints[0]?.id }))}
+                      className="bg-slate-700 text-white py-4 rounded-2xl font-bold flex flex-col items-center justify-center gap-2 shadow-lg"
+                    >
+                      <div className="bg-orange-500 p-2 rounded-lg text-white">
+                        <Scan size={20} />
+                      </div>
+                      <span className="text-xs uppercase tracking-wider">Scan NFC</span>
+                    </button>
+                    <button 
+                      onClick={stopPatrol}
+                      className="bg-red-600/10 border border-red-500/30 text-red-500 py-4 rounded-2xl font-bold flex flex-col items-center justify-center gap-2"
+                    >
+                      <div className="bg-red-600 p-2 rounded-lg">
+                        <Square size={20} className="text-white fill-current" />
+                      </div>
+                      <span className="text-xs uppercase tracking-wider">End Patrol</span>
+                    </button>
+                  </div>
 
                {/* Design element */}
                <div className="absolute top-0 right-0 p-4 opacity-5">
