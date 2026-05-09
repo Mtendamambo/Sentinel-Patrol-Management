@@ -22,6 +22,7 @@ export interface Checkpoint {
   name: string;
   qrCode: string;
   nfcTagId?: string;
+  nfcProgrammed?: boolean;
   location?: {
     lat: number;
     lng: number;
@@ -37,6 +38,7 @@ export interface PatrolSession {
   endTime?: string;
   status: 'active' | 'completed' | 'alarm';
   scannedCheckpoints: string[];
+  lastScanTimestamp?: string;
 }
 
 export interface ScanEvent {
@@ -51,4 +53,12 @@ export interface ScanEvent {
     lng: number;
   };
   isGpsVerified: boolean;
+}
+
+export interface Shift {
+  id: string;
+  guardId: string;
+  startTime: string;
+  endTime?: string;
+  status: 'active' | 'completed';
 }

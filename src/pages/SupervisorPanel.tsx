@@ -8,7 +8,10 @@ import {
   limit,
   doc,
   setDoc,
-  deleteDoc
+  updateDoc,
+  deleteDoc,
+  onSnapshot,
+  where
 } from 'firebase/firestore';
 import { 
   ArrowLeft, 
@@ -22,12 +25,18 @@ import {
   Activity,
   User as UserIcon,
   CheckCircle2,
-  Clock
+  Clock,
+  Smartphone,
+  Scan,
+  Shield,
+  Play,
+  Bell
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { motion, AnimatePresence } from 'motion/react';
 import { db } from '../lib/firebase';
-import { Premise, Checkpoint, PatrolSession, ScanEvent } from '../types';
+import { Premise, Checkpoint, PatrolSession, ScanEvent, Shift } from '../types';
+import PatrolMap from '../components/PatrolMap';
 
 export default function SupervisorPanel() {
   const navigate = useNavigate();
@@ -42,6 +51,11 @@ export default function SupervisorPanel() {
   const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
 
+  // Shift States
+  const [shifts, setShifts] = useState<Shift[]>([]);
+  const [activePatrols, setActivePatrols] = useState<PatrolSession[]>([]);
+  const [alerts, setAlerts] = useState<{id: string, msg: string, type: 'critical' | 'warning'}[]>([]);
+
   // Form States
   const [showAddPremise, setShowAddPremise] = useState(false);
   const [newPremise, setNewPremise] = useState({ name: '', address: '', description: '' });
@@ -52,6 +66,33 @@ export default function SupervisorPanel() {
   useEffect(() => {
     fetchPremises();
     fetchPatrols();
+    fetchShifts();
+
+    // Real-time listener for active patrols
+    const activeQ = query(collection(db, 'patrols'), where('status', '==', 'active'));
+    const unsubscribe = onSnapshot(activeQ, (snapshot) => {
+      const active = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as PatrolSession));
+      setActivePatrols(active);
+      
+      // Check for missed checkpoints (idle > 15 mins)
+      const newAlerts: any[] = [];
+      const now = new Date().getTime();
+      active.forEach(p => {
+        const lastActivity = p.lastScanTimestamp ? new Date(p.lastScanTimestamp).getTime() : new Date(p.startTime).getTime();
+        const diffMins = (now - lastActivity) / (1000 * 60);
+        
+        if (diffMins > 15) {
+          newAlerts.push({
+            id: p.id,
+            msg: `IDLE PATROL: Guard on session ${p.id.slice(-4)} has not scanned in ${Math.floor(diffMins)} mins`,
+            type: diffMins > 30 ? 'critical' : 'warning'
+          });
+        }
+      });
+      setAlerts(newAlerts);
+    });
+
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -74,6 +115,12 @@ export default function SupervisorPanel() {
     const q = query(collection(db, 'patrols'), orderBy('startTime', 'desc'), limit(10));
     const snapshot = await getDocs(q);
     setPatrols(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as PatrolSession)));
+  };
+
+  const fetchShifts = async () => {
+    const q = query(collection(db, 'shifts'), orderBy('startTime', 'desc'), limit(10));
+    const snap = await getDocs(q);
+    setShifts(snap.docs.map(d => ({ id: d.id, ...d.data() } as Shift)));
   };
 
   const handleReviewPatrol = async (patrol: PatrolSession) => {
@@ -126,6 +173,38 @@ export default function SupervisorPanel() {
       await deleteDoc(doc(db, `premises/${selectedPremise.id}/checkpoints/${id}`));
       fetchCheckpoints(selectedPremise.id);
     } catch (err) { console.error(err); }
+  };
+
+  const [isWritingNfc, setIsWritingNfc] = useState<string | null>(null);
+
+  const writeNfcTag = async (checkpoint: Checkpoint) => {
+    if (!('NDEFReader' in window)) {
+      alert("NFC writing is not supported on this device/browser.");
+      return;
+    }
+
+    try {
+      setIsWritingNfc(checkpoint.id);
+      const ndef = new (window as any).NDEFReader();
+      await ndef.write({
+        records: [{ recordType: "text", data: checkpoint.qrCode }]
+      });
+      
+      // Update checkpoint status
+      if (selectedPremise) {
+        await updateDoc(doc(db, `premises/${selectedPremise.id}/checkpoints/${checkpoint.id}`), {
+          nfcProgrammed: true
+        });
+        fetchCheckpoints(selectedPremise.id);
+      }
+
+      alert("NFC Tag successfully programmed for: " + checkpoint.name);
+    } catch (error) {
+      console.error("NFC Write Error:", error);
+      alert("Failed to write NFC tag. Ensure the tag is near and writable.");
+    } finally {
+      setIsWritingNfc(null);
+    }
   };
 
   const downloadQR = (id: string, name: string) => {
@@ -208,6 +287,54 @@ export default function SupervisorPanel() {
               ))}
            </div>
         </div>
+
+        <div className="mt-10">
+           <div className="flex items-center justify-between mb-4">
+              <h2 className="font-black text-slate-400 uppercase tracking-widest text-[10px]">Real-time Alerts</h2>
+              {alerts.length > 0 && <div className="w-2 h-2 bg-red-500 rounded-full animate-ping"></div>}
+           </div>
+           <div className="space-y-3">
+              {alerts.length === 0 ? (
+                <div className="p-4 bg-green-50/30 border border-green-100 rounded-2xl flex items-center gap-3">
+                  <CheckCircle2 className="text-green-500" size={16} />
+                  <span className="text-[10px] font-bold text-green-700 uppercase tracking-tight">System Status: Secure</span>
+                </div>
+              ) : (
+                alerts.map(alert => (
+                  <div 
+                    key={alert.id}
+                    className={`p-3 rounded-xl border flex items-center gap-3 ${alert.type === 'critical' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-orange-50 border-orange-200 text-orange-700'}`}
+                  >
+                    <AlertCircle size={16} className="flex-shrink-0" />
+                    <p className="text-[10px] font-bold leading-tight">{alert.msg}</p>
+                  </div>
+                ))
+              )}
+           </div>
+        </div>
+
+        <div className="mt-10">
+           <h2 className="font-black text-slate-400 uppercase tracking-widest text-[10px] mb-4">Live Attendance</h2>
+           <div className="space-y-3">
+              {shifts.map(shift => (
+                <div 
+                  key={shift.id}
+                  className="p-3 rounded-xl border border-slate-100 bg-white"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className={`w-2 h-2 rounded-full ${shift.status === 'active' ? 'bg-green-500 animate-pulse' : 'bg-slate-300'}`}></div>
+                    <div className="overflow-hidden">
+                      <p className="text-xs font-black text-slate-900 leading-none">Guard 01</p>
+                      <p className="text-[9px] text-slate-400 font-bold mt-1">In: {new Date(shift.startTime).toLocaleTimeString()}</p>
+                      {shift.endTime && (
+                        <p className="text-[9px] text-slate-400 font-bold">Out: {new Date(shift.endTime).toLocaleTimeString()}</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+           </div>
+        </div>
       </aside>
 
       {/* Main Content */}
@@ -234,7 +361,7 @@ export default function SupervisorPanel() {
                     <p className="text-slate-500 font-medium font-mono text-xs uppercase tracking-widest">UID: {selectedPatrol.id}</p>
                   </header>
 
-                  <div className="bg-slate-900 rounded-3xl p-8 text-white shadow-2xl relative overflow-hidden">
+                   <div className="bg-slate-900 rounded-3xl p-8 text-white shadow-2xl relative overflow-hidden">
                     <div className="relative z-10">
                        <h3 className="flex items-center gap-2 text-blue-400 font-bold mb-4 uppercase tracking-[0.2em] text-xs">
                           <Activity size={16} />
@@ -252,6 +379,11 @@ export default function SupervisorPanel() {
                        )}
                     </div>
                     <div className="absolute -right-10 -bottom-10 w-40 h-40 bg-blue-600/20 rounded-full blur-3xl"></div>
+                  </div>
+
+                  <div>
+                    <h3 className="font-bold text-slate-900 mb-4 flex items-center gap-2 uppercase tracking-widest text-[10px]">Patrol Route Visualization</h3>
+                    <PatrolMap scans={patrolScans} />
                   </div>
 
                   <div>
@@ -331,13 +463,33 @@ export default function SupervisorPanel() {
                       <QRCodeSVG id={`qr-${cp.id}`} value={cp.qrCode} size={120} level="H" marginSize={1} />
                     </div>
                     <div className="flex-1 w-full">
-                      <h3 className="font-black text-slate-900 mb-1 text-lg leading-tight uppercase tracking-tight">{cp.name}</h3>
+                      <h3 className="font-black text-slate-900 mb-1 text-lg leading-tight uppercase tracking-tight flex items-center gap-2">
+                        {cp.name}
+                        {cp.nfcProgrammed && (
+                          <span className="bg-orange-100 text-orange-600 px-2 py-0.5 rounded-full text-[8px] font-black uppercase flex items-center gap-1">
+                            <Smartphone size={10} /> NFC Ready
+                          </span>
+                        )}
+                      </h3>
                       <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono mb-6 uppercase">
                         <QrCode size={12} /> <span>{cp.id.slice(0, 12)}</span>
                       </div>
-                      <div className="flex gap-2">
-                         <button onClick={() => downloadQR(cp.id, cp.name)} className="flex-1 bg-slate-900 text-white p-3 rounded-xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-slate-800">
+                      <div className="flex flex-wrap gap-2">
+                         <button onClick={() => downloadQR(cp.id, cp.name)} className="flex-1 min-w-[100px] bg-slate-900 text-white p-3 rounded-xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-slate-800">
                            <Download size={14} /> Print
+                         </button>
+                         <button 
+                           onClick={() => writeNfcTag(cp)} 
+                           disabled={isWritingNfc !== null}
+                           className={`flex-1 min-w-[100px] p-3 rounded-xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all ${isWritingNfc === cp.id ? 'bg-orange-400 animate-pulse' : cp.nfcProgrammed ? 'bg-orange-700 shadow-inner' : 'bg-orange-600 hover:bg-orange-700'} text-white shadow-sm`}
+                         >
+                           {isWritingNfc === cp.id ? (
+                             <>Wait...</>
+                           ) : (
+                             <>
+                               <Smartphone size={14} /> {cp.nfcProgrammed ? 'Update NFC' : 'Write NFC'}
+                             </>
+                           )}
                          </button>
                          <button onClick={() => handleDeleteCheckpoint(cp.id)} className="p-3 border border-red-100 text-red-500 rounded-xl hover:bg-red-50"><Trash2 size={16} /></button>
                       </div>

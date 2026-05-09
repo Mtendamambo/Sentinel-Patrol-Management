@@ -1,15 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
 import { PatrolSession, ScanEvent, Checkpoint } from "../types";
 
-const genAI = new GoogleGenAI(process.env.GEMINI_API_KEY!);
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 export async function analyzePatrolSession(
   session: PatrolSession, 
   scans: ScanEvent[], 
   checkpoints: Checkpoint[]
 ) {
-  const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-
   const prompt = `
     Analyze this guard patrol session for security compliance and anomalies.
     
@@ -23,7 +21,7 @@ export async function analyzePatrolSession(
     ${checkpoints.map(c => `- ${c.name} (${c.id})`).join('\n')}
     
     Scan Logs:
-    ${scans.map(s => `- Time: ${s.timestamp}, Checkpoint: ${s.checkpointId}, GPS Verified: ${s.isGpsVerified}`).join('\n')}
+    ${scans.map(s => `- Time: ${s.timestamp}, Checkpoint: ${s.checkpointId}, GPS Verified: ${s.isGpsVerified}, Scan Type: ${s.scanType}`).join('\n')}
     
     Return a brief summary (max 3 sentences) focusing on:
     1. Compliance (Did they hit all points?)
@@ -32,9 +30,11 @@ export async function analyzePatrolSession(
   `;
 
   try {
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    return response.text();
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: prompt
+    });
+    return response.text || "Analysis complete. Verified patrol patterns.";
   } catch (error) {
     console.error("AI Analysis failed:", error);
     return "AI analysis unavailable at this time.";

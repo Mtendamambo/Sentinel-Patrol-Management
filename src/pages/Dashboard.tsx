@@ -1,6 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { collection, query, getDocs, orderBy } from 'firebase/firestore';
+import { 
+  collection, 
+  query, 
+  getDocs, 
+  orderBy, 
+  where, 
+  limit, 
+  doc, 
+  setDoc, 
+  updateDoc 
+} from 'firebase/firestore';
 import { 
   Shield, 
   MapPin, 
@@ -9,12 +19,15 @@ import {
   LogOut, 
   Settings, 
   Activity,
-  Plus
+  Plus,
+  LogIn,
+  CheckCircle,
+  AlertCircle
 } from 'lucide-react';
 import { signOut } from 'firebase/auth';
 import { motion } from 'motion/react';
 import { auth, db } from '../lib/firebase';
-import { UserProfile, Premise } from '../types';
+import { UserProfile, Premise, Shift } from '../types';
 
 interface DashboardProps {
   profile: UserProfile | null;
@@ -23,24 +36,94 @@ interface DashboardProps {
 export default function Dashboard({ profile }: DashboardProps) {
   const navigate = useNavigate();
   const [premises, setPremises] = useState<Premise[]>([]);
+  const [activeShift, setActiveShift] = useState<Shift | null>(null);
+  const [pastShifts, setPastShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const fetchPremises = async () => {
-      try {
-        const q = query(collection(db, 'premises'), orderBy('createdAt', 'desc'));
-        const querySnapshot = await getDocs(q);
-        const fetched = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Premise));
-        setPremises(fetched);
-      } catch (error) {
-        console.error("Error fetching premises:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     fetchPremises();
-  }, []);
+    if (profile?.role === 'guard') {
+      fetchActiveShift();
+      fetchPastShifts();
+    }
+  }, [profile]);
+
+  const fetchPremises = async () => {
+    try {
+      const q = query(collection(db, 'premises'), orderBy('createdAt', 'desc'));
+      const querySnapshot = await getDocs(q);
+      const fetched = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Premise));
+      setPremises(fetched);
+    } catch (error) {
+      console.error("Error fetching premises:", error);
+    } finally {
+      if (profile?.role !== 'guard') setLoading(false);
+    }
+  };
+
+  const fetchPastShifts = async () => {
+    if (!auth.currentUser) return;
+    try {
+      const q = query(
+        collection(db, 'shifts'),
+        where('guardId', '==', auth.currentUser.uid),
+        where('status', '==', 'completed'),
+        orderBy('startTime', 'desc'),
+        limit(5)
+      );
+      const snap = await getDocs(q);
+      setPastShifts(snap.docs.map(d => ({ id: d.id, ...d.data() } as Shift)));
+    } catch (e) {
+      console.error("Error fetching past shifts:", e);
+    }
+  };
+
+  const fetchActiveShift = async () => {
+    if (!auth.currentUser) return;
+    try {
+      const q = query(
+        collection(db, 'shifts'),
+        where('guardId', '==', auth.currentUser.uid),
+        where('status', '==', 'active'),
+        limit(1)
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        setActiveShift({ id: snap.docs[0].id, ...snap.docs[0].data() } as Shift);
+      }
+    } catch (e) { console.error(e); }
+    setLoading(false);
+  };
+
+  const handleClockIn = async () => {
+    if (!auth.currentUser) return;
+    const docRef = doc(collection(db, 'shifts'));
+    const shift: Shift = {
+      id: docRef.id,
+      guardId: auth.currentUser.uid,
+      startTime: new Date().toISOString(),
+      status: 'active'
+    };
+    await setDoc(docRef, shift);
+    setActiveShift(shift);
+  };
+
+  const handleClockOut = async () => {
+    if (!activeShift) return;
+    await updateDoc(doc(db, 'shifts', activeShift.id), {
+      status: 'completed',
+      endTime: new Date().toISOString()
+    });
+    setActiveShift(null);
+  };
+
+  const handleStartPatrol = (pId: string) => {
+    if (!activeShift) {
+      alert("You must Clock In before starting a patrol.");
+      return;
+    }
+    navigate(`/patrol/${pId}`);
+  };
 
   const handleSignOut = () => signOut(auth);
 
@@ -91,6 +174,41 @@ export default function Dashboard({ profile }: DashboardProps) {
           )}
         </header>
 
+        {/* Shift Controller for Guards */}
+        {profile.role === 'guard' && (
+          <section className="mb-10">
+            <div className={`rounded-3xl p-6 border transition-all ${activeShift ? 'bg-green-50 border-green-100 shadow-lg shadow-green-100' : 'bg-white border-slate-200'}`}>
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
+                <div className="flex items-center gap-4">
+                  <div className={`p-4 rounded-2xl ${activeShift ? 'bg-green-600' : 'bg-slate-100'}`}>
+                    {activeShift ? <CheckCircle className="text-white w-6 h-6" /> : <LogIn className="text-slate-400 w-6 h-6" />}
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-bold text-slate-900">
+                      {activeShift ? 'Currently on Duty' : 'Ready for Shift?'}
+                    </h3>
+                    <p className="text-slate-500 text-sm font-medium">
+                      {activeShift 
+                        ? `Started at ${new Date(activeShift.startTime).toLocaleTimeString()}`
+                        : 'Your attendance must be recorded to start patrols.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={activeShift ? handleClockOut : handleClockIn}
+                  className={`w-full sm:w-auto px-8 py-4 rounded-2xl font-black uppercase tracking-widest text-xs transition-all ${
+                    activeShift 
+                    ? 'bg-red-600 text-white hover:bg-red-700' 
+                    : 'bg-green-600 text-white hover:bg-green-700 shadow-lg shadow-green-200'
+                  }`}
+                >
+                  {activeShift ? 'Clock Out' : 'Clock In Now'}
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
         <section>
           <div className="flex items-center justify-between mb-6 px-1">
             <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
@@ -136,8 +254,8 @@ export default function Dashboard({ profile }: DashboardProps) {
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: idx * 0.1 }}
-                  onClick={() => profile.role === 'guard' && navigate(`/patrol/${premise.id}`)}
-                  className={`bg-white rounded-2xl border border-slate-100 p-6 shadow-sm hover:shadow-md transition-all group ${profile.role === 'guard' ? 'cursor-pointer hover:border-blue-200' : ''}`}
+                  onClick={() => profile.role === 'guard' && handleStartPatrol(premise.id)}
+                  className={`bg-white rounded-2xl border border-slate-100 p-6 shadow-sm hover:shadow-md transition-all group ${profile.role === 'guard' ? 'cursor-pointer hover:border-blue-200 focus-within:ring-2 ring-blue-600' : ''}`}
                 >
                   <div className="flex justify-between items-start mb-4">
                     <div className="bg-slate-50 p-3 rounded-xl group-hover:bg-blue-50 transition-colors">
@@ -151,6 +269,13 @@ export default function Dashboard({ profile }: DashboardProps) {
                   <h4 className="text-xl font-bold text-slate-900 mb-1">{premise.name}</h4>
                   <p className="text-slate-500 text-sm mb-4 line-clamp-1">{premise.address}</p>
                   
+                  {profile.role === 'guard' && !activeShift && (
+                    <div className="flex items-center gap-2 p-2 bg-orange-50 text-orange-700 rounded-lg mb-2">
+                       <AlertCircle size={14} />
+                       <span className="text-[10px] font-bold uppercase">Clock In Required</span>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between pt-4 border-t border-slate-50 mt-2">
                     <div className="flex items-center gap-1.5 text-slate-400">
                       <Clock size={14} />
@@ -170,7 +295,7 @@ export default function Dashboard({ profile }: DashboardProps) {
         </section>
 
         {/* Global Activity Feed or Analytics can go here */}
-        <section className="mt-12">
+        <section className="mt-12 mb-12">
            <div className="bg-slate-900 rounded-3xl p-8 text-white flex flex-col md:flex-row items-center justify-between gap-8 overflow-hidden relative">
               <div className="relative z-10">
                 <h3 className="text-2xl font-bold mb-2">Real-time Compliance Tracking</h3>
@@ -199,7 +324,7 @@ export default function Dashboard({ profile }: DashboardProps) {
                           <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
                           <span className="font-medium text-slate-300">Guard #{100+i}</span>
                         </div>
-                        <span className="text-slate-500 font-mono italic">Checkpoint B-4...</span>
+                        <span className="text-slate-400 font-mono italic">Checkpoint B-4...</span>
                       </div>
                     ))}
                  </div>
@@ -208,7 +333,65 @@ export default function Dashboard({ profile }: DashboardProps) {
               <div className="absolute -right-20 -bottom-20 w-64 h-64 bg-blue-600/20 rounded-full blur-3xl"></div>
            </div>
         </section>
+
+        {profile.role === 'guard' && pastShifts.length > 0 && (
+          <section className="mb-20 px-1">
+             <div className="flex items-center gap-2 mb-6">
+                <Clock size={20} className="text-slate-400" />
+                <h3 className="font-black text-slate-900 uppercase tracking-widest text-xs">Shift History</h3>
+             </div>
+             <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
+                <div className="divide-y divide-slate-100">
+                   {pastShifts.map((shift) => (
+                     <div key={shift.id} className="p-4 flex items-center justify-between hover:bg-slate-50 transition-colors">
+                        <div className="flex items-center gap-4">
+                           <div className="bg-slate-100 p-2 rounded-xl">
+                              <History size={18} className="text-slate-400" />
+                           </div>
+                           <div>
+                              <p className="font-bold text-slate-900 text-sm">
+                                {new Date(shift.startTime).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+                              </p>
+                              <p className="text-[10px] text-slate-400 font-bold uppercase">
+                                {new Date(shift.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {shift.endTime ? new Date(shift.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '...'}
+                              </p>
+                           </div>
+                        </div>
+                        <div className="text-right">
+                           {shift.endTime && (
+                             <span className="bg-slate-100 text-slate-600 text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-tight">
+                                Completed
+                             </span>
+                           )}
+                        </div>
+                     </div>
+                   ))}
+                </div>
+             </div>
+          </section>
+        )}
       </main>
     </div>
+  );
+}
+
+function History({ size, className }: { size: number, className: string }) {
+  return (
+    <svg 
+      xmlns="http://www.w3.org/2000/svg" 
+      width={size} 
+      height={size} 
+      viewBox="0 0 24 24" 
+      fill="none" 
+      stroke="currentColor" 
+      strokeWidth="2" 
+      strokeLinecap="round" 
+      strokeLinejoin="round" 
+      className={className}
+    >
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l4 2" />
+    </svg>
   );
 }

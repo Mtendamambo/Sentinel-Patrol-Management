@@ -94,5 +94,12 @@ service cloud.firestore {
                        incoming().sessionId == patrolId;
       }
     }
+
+    // 6. Shift Rules
+    match /shifts/{shiftId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && incoming().guardId == request.auth.uid;
+      allow update: if isSignedIn() && (isSupervisor() || existing().guardId == request.auth.uid);
+    }
   }
 }

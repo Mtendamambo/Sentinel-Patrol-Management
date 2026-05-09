@@ -36,6 +36,7 @@
         "name": { "type": "string" },
         "qrCode": { "type": "string" },
         "nfcTagId": { "type": "string" },
+        "nfcProgrammed": { "type": "boolean" },
         "location": {
           "type": "object",
           "properties": {
@@ -83,6 +84,19 @@
         "isGpsVerified": { "type": "boolean" }
       },
       "required": ["id", "sessionId", "checkpointId", "guardId", "timestamp", "scanType"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "A guard's work shift attendance record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "guardId": { "type": "string" },
+        "startTime": { "type": "string", "format": "date-time" },
+        "endTime": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["active", "completed"] }
+      },
+      "required": ["id", "guardId", "startTime", "status"]
     }
   },
   "firestore": {
@@ -105,6 +119,10 @@
     "/patrols/{patrolId}/scans/{scanId}": {
       "schema": "ScanEvent",
       "description": "Scan events within a session"
+    },
+    "/shifts/{shiftId}": {
+      "schema": "Shift",
+      "description": "Attendance logs"
     }
   }
 }

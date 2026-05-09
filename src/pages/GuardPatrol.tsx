@@ -23,12 +23,13 @@ import {
   Camera,
   Play,
   Square,
-  History
+  History,
+  LogIn
 } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { motion, AnimatePresence } from 'motion/react';
 import { auth, db } from '../lib/firebase';
-import { Premise, Checkpoint, PatrolSession, ScanEvent } from '../types';
+import { Premise, Checkpoint, PatrolSession, ScanEvent, Shift } from '../types';
 
 export default function GuardPatrol() {
   const { premiseId } = useParams();
@@ -36,10 +37,12 @@ export default function GuardPatrol() {
   const [premise, setPremise] = useState<Premise | null>(null);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [activeSession, setActiveSession] = useState<PatrolSession | null>(null);
+  const [activeShift, setActiveShift] = useState<Shift | null>(null);
   const [scannedLogs, setScannedLogs] = useState<ScanEvent[]>([]);
   
   // Scanner state
   const [isScanning, setIsScanning] = useState(false);
+  const [isNfcScanning, setIsNfcScanning] = useState(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
   const scannerRef = useRef<Html5Qrcode | null>(null);
 
@@ -47,11 +50,27 @@ export default function GuardPatrol() {
     if (premiseId) {
       fetchPremiseData(premiseId);
       checkForActiveSession(premiseId);
+      checkForActiveShift();
     }
     return () => {
       stopScanner();
+      stopNfcScan();
     };
   }, [premiseId]);
+
+  const checkForActiveShift = async () => {
+    if (!auth.currentUser) return;
+    const q = query(
+      collection(db, 'shifts'),
+      where('guardId', '==', auth.currentUser.uid),
+      where('status', '==', 'active'),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      setActiveShift({ id: snap.docs[0].id, ...snap.docs[0].data() } as Shift);
+    }
+  };
 
   const fetchPremiseData = async (pId: string) => {
     const pDoc = await getDoc(doc(db, 'premises', pId));
@@ -128,7 +147,7 @@ export default function GuardPatrol() {
         { facingMode: "environment" },
         config,
         (decodedText) => {
-          handleScanSuccess(decodedText);
+          handleScanSuccess(decodedText, 'qr');
         },
         (errorMessage) => {
           // Failure callback
@@ -147,8 +166,49 @@ export default function GuardPatrol() {
     setIsScanning(false);
   };
 
-  const handleScanSuccess = async (data: string) => {
-    await stopScanner();
+  const startNfcScan = async () => {
+    if (!('NDEFReader' in window)) {
+      alert("NFC is not supported on this device or browser.");
+      return;
+    }
+
+    try {
+      setIsNfcScanning(true);
+      const ndef = new (window as any).NDEFReader();
+      await ndef.scan();
+      
+      ndef.onreading = (event: any) => {
+        const message = event.message;
+        for (const record of message.records) {
+          if (record.recordType === "text") {
+            const textDecoder = new TextDecoder(record.encoding);
+            const data = textDecoder.decode(record.data);
+            handleScanSuccess(data, 'nfc');
+            stopNfcScan();
+            break;
+          }
+        }
+      };
+
+      ndef.onreadingerror = () => {
+        alert("NFC Reading Error. Try again.");
+        setIsNfcScanning(false);
+      };
+
+    } catch (error) {
+      console.error("NFC Scan Error:", error);
+      alert("Could not start NFC scan. Ensure NFC is enabled.");
+      setIsNfcScanning(false);
+    }
+  };
+
+  const stopNfcScan = () => {
+    setIsNfcScanning(false);
+  };
+
+  const handleScanSuccess = async (data: string, type: 'qr' | 'nfc') => {
+    if (type === 'qr') await stopScanner();
+    
     try {
       const parsed = JSON.parse(data);
       if (parsed.type === 'checkpoint' && parsed.pId === premiseId && activeSession) {
@@ -161,7 +221,7 @@ export default function GuardPatrol() {
             checkpointId: parsed.cId,
             guardId: auth.currentUser!.uid,
             timestamp: new Date().toISOString(),
-            scanType: 'qr',
+            scanType: type,
             location: {
               lat: pos.coords.latitude,
               lng: pos.coords.longitude
@@ -174,7 +234,8 @@ export default function GuardPatrol() {
           
           await setDoc(scanRef, scan);
           await updateDoc(sessionRef, {
-            scannedCheckpoints: arrayUnion(parsed.cId)
+            scannedCheckpoints: arrayUnion(parsed.cId),
+            lastScanTimestamp: new Date().toISOString()
           });
 
           fetchSessionScans(activeSession.id);
@@ -182,10 +243,10 @@ export default function GuardPatrol() {
           alert("GPS location is required for verification. Please enable location services.");
         });
       } else {
-        alert("Invalid QR code for this premise.");
+        alert("Invalid checkpoint data for this premise.");
       }
     } catch (err) {
-      alert("Could not read QR code data.");
+      alert("Could not read tag/code data.");
     }
   };
 
@@ -198,7 +259,13 @@ export default function GuardPatrol() {
         </button>
         <div className="flex flex-col items-center">
            <Shield size={20} className="text-blue-400 mb-0.5" />
-           <h1 className="text-sm font-black uppercase tracking-widest">{premise?.name || 'Loading Beat...'}</h1>
+           <h1 className="text-sm font-black uppercase tracking-widest leading-none">{premise?.name || 'Loading Beat...'}</h1>
+           <div className="flex items-center gap-1.5 mt-1">
+              <div className={`w-1.5 h-1.5 rounded-full ${activeShift ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse' : 'bg-red-500'}`}></div>
+              <span className={`text-[8px] font-black uppercase tracking-tighter ${activeShift ? 'text-green-500' : 'text-red-500'}`}>
+                {activeShift ? 'Clocked In' : 'Clocked Out'}
+              </span>
+           </div>
         </div>
         <div className="w-10"></div>
       </header>
@@ -207,19 +274,67 @@ export default function GuardPatrol() {
       <main className="flex-1 overflow-y-auto p-4 flex flex-col gap-6">
         {!activeSession ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
-            <div className="w-24 h-24 bg-blue-600/20 rounded-full flex items-center justify-center mb-6">
-              <Play className="text-blue-500 fill-current ml-1" size={40} />
-            </div>
+            {!activeShift ? (
+              <motion.div 
+                initial={{ scale: 0.9 }}
+                animate={{ scale: 1 }}
+                className="bg-orange-600/20 border border-orange-500/50 p-6 rounded-3xl mb-8 flex flex-col items-center"
+              >
+                <div className="bg-orange-500 p-3 rounded-2xl mb-4">
+                  <LogIn className="text-white" size={32} />
+                </div>
+                <h2 className="text-xl font-bold text-orange-400 mb-2">Shift Not Started</h2>
+                <p className="text-slate-400 text-sm font-medium max-w-[240px]">
+                  You must clock in back at the dashboard to start this patrol session.
+                </p>
+              </motion.div>
+            ) : (
+              <div className="w-24 h-24 bg-blue-600/20 rounded-full flex items-center justify-center mb-6">
+                <Play className="text-blue-500 fill-current ml-1" size={40} />
+              </div>
+            )}
+            
             <h2 className="text-2xl font-bold mb-2 tracking-tight">Ready to start patrol?</h2>
             <p className="text-slate-400 mb-8 max-w-xs text-sm font-medium leading-relaxed">
               Scan-in at premise checkpoints will be logged with timestamps and GPS verification.
             </p>
-            <button 
-              onClick={startPatrol}
-              className="w-full max-w-sm bg-blue-600 text-white py-5 rounded-2xl font-black uppercase tracking-widest text-sm shadow-xl shadow-blue-900/40 active:scale-95 transition-transform"
+            <motion.div
+              className="w-full max-w-sm"
+              initial={activeShift ? { scale: 1 } : {}}
+              animate={activeShift ? { 
+                scale: [1, 1.02, 1],
+                boxShadow: [
+                  "0 0 0px rgba(59, 130, 246, 0)",
+                  "0 0 20px rgba(59, 130, 246, 0.3)",
+                  "0 0 0px rgba(59, 130, 246, 0)"
+                ]
+              } : {}}
+              transition={{ 
+                duration: 2, 
+                repeat: Infinity,
+                ease: "easeInOut"
+              }}
             >
-              Start Session
-            </button>
+              <button 
+                onClick={startPatrol}
+                disabled={!activeShift}
+                className={`w-full py-5 rounded-2xl font-black uppercase tracking-widest text-sm shadow-xl transition-all ${
+                  !activeShift 
+                  ? 'bg-slate-800 text-slate-600 cursor-not-allowed opacity-50' 
+                  : 'bg-blue-600 text-white shadow-blue-900/40 hover:bg-blue-500 active:scale-95 ring-4 ring-blue-600/10'
+                }`}
+              >
+                Start Session
+              </button>
+            </motion.div>
+            {!activeShift && (
+              <button 
+                onClick={() => navigate('/')}
+                className="mt-6 text-slate-500 font-bold text-sm uppercase tracking-widest"
+              >
+                Go back to Clock In
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -253,13 +368,13 @@ export default function GuardPatrol() {
                       <span className="text-xs uppercase tracking-wider">Scan QR</span>
                     </button>
                     <button 
-                      onClick={() => alert("NFC scanning requires hardware support. Simulating NFC scan...") || handleScanSuccess(JSON.stringify({ type: 'checkpoint', pId: premiseId, cId: checkpoints[0]?.id }))}
-                      className="bg-slate-700 text-white py-4 rounded-2xl font-bold flex flex-col items-center justify-center gap-2 shadow-lg"
+                      onClick={startNfcScan}
+                      className={`py-4 rounded-2xl font-bold flex flex-col items-center justify-center gap-2 shadow-lg transition-all ${isNfcScanning ? 'bg-orange-500 text-white animate-pulse' : 'bg-slate-700 text-white'}`}
                     >
-                      <div className="bg-orange-500 p-2 rounded-lg text-white">
+                      <div className={`${isNfcScanning ? 'bg-white text-orange-500' : 'bg-orange-500 text-white'} p-2 rounded-lg`}>
                         <Scan size={20} />
                       </div>
-                      <span className="text-xs uppercase tracking-wider">Scan NFC</span>
+                      <span className="text-xs uppercase tracking-wider">{isNfcScanning ? 'Listening...' : 'Scan NFC'}</span>
                     </button>
                     <button 
                       onClick={stopPatrol}
